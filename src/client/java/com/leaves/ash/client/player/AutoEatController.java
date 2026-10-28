@@ -120,12 +120,18 @@ public final class AutoEatController {
         }
 
         LocalPlayer player = mc.player;
+        // A dead player keeps ticking until the respawn lands, so these two are not one-off
+        // events - they repeat every tick. Only tear down when there is a meal to tear down.
         if (player == null || mc.level == null || mc.getConnection() == null) {
-            abort(mc);
+            if (eating) {
+                abort(mc);
+            }
             return;
         }
         if (player.isDeadOrDying() || player.isSpectator()) {
-            abort(mc);
+            if (eating) {
+                abort(mc);
+            }
             return;
         }
 
@@ -227,8 +233,9 @@ public final class AutoEatController {
      * engine means it goes out ahead of the next swing.
      */
     private void finish(Minecraft mc) {
+        boolean wasEating = eating;
         releaseUse(mc);
-        if (eating) {
+        if (wasEating) {
             LocalPlayer player = mc.player;
             if (player != null) {
                 player.getInventory().selected = restoreSlot;
@@ -240,7 +247,10 @@ public final class AutoEatController {
         // timing out wants the long re-check, a normal meal only wants the small gap
         nextCheckAt = Math.max(nextCheckAt, System.currentTimeMillis() + COOLDOWN_MS);
         CombatEngine.INSTANCE.setSuppressed(false);
-        if (config != null && config.debug && mc.player != null) {
+        // Only report a meal that actually happened. finish() is also the "make sure nothing
+        // is left running" path - death, world change, #eat off - and those call it on every
+        // tick while the player is dead, which is a wall of "eating done" for no reason.
+        if (wasEating && config != null && config.debug && mc.player != null) {
             reply(mc, "eating done (food " + mc.player.getFoodData().getFoodLevel() + ")");
         }
     }

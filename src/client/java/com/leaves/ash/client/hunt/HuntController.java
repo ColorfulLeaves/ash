@@ -48,6 +48,16 @@ import java.util.Set;
  * here rather than delegated, because the walker's own abort conditions fire for reasons
  * that should not end a hunt - a drop that cannot be walked to is skipped, but being killed
  * on the way home is not something to walk away from.
+ *
+ * <p>An open screen is neither of those: it pauses the loop instead. Commands are intercepted
+ * inside ClientPacketListener#sendChat while the chat box is still up, so treating a screen
+ * as the player taking over would make the loop impossible to start from the place it is
+ * started from. Every deadline is shifted by the paused time, so a walk home is not "timed
+ * out" by a minute spent sorting loot.
+ *
+ * <p>Whether it pauses depends on the phase: walking always does, waiting and fighting follow
+ * combatWhileScreenOpen, the same flag that decides whether the engine swings with an
+ * inventory open. One rule for the whole mod rather than two.
  */
 public final class HuntController {
 
@@ -90,6 +100,9 @@ public final class HuntController {
     private int burstIndex;
     private long nextBurstAt;
     private long engageDeadline;
+
+    /** wall clock of the last tick, so the time spent paused on a screen can be given back */
+    private long lastTickAt;
 
     private int cycles;
 
@@ -139,9 +152,14 @@ public final class HuntController {
         if (player == null || mc.level == null || mc.getConnection() == null) {
             return "not in game";
         }
-        if (mc.screen != null) {
-            return "close the screen first";
+        if (player.isDeadOrDying() || player.isSpectator()) {
+            return "not alive";
         }
+        // Deliberately no screen check. Commands are intercepted inside
+        // ClientPacketListener#sendChat, which runs while the chat box is still open, so
+        // refusing to start with a screen up would make #hunt impossible to start at all.
+        // An open inventory is not the player taking the controls back either: it pauses the
+        // walk for as long as it is open and the loop carries on afterwards.
         if (!config.cloudPick) {
             return "cloudPick is off - #cp on (and #cp handshake) first";
         }
@@ -157,6 +175,7 @@ public final class HuntController {
         originPitch = player.getXRot();
         center = watch == null ? origin : watch;
         cycles = 0;
+        lastTickAt = 0L;
         enterIdle(mc);
         return null;
     }
@@ -180,6 +199,7 @@ public final class HuntController {
         phase = Phase.OFF;
         currentDrop = null;
         drops.clear();
+        lastTickAt = 0L;
         MovementController.INSTANCE.clearManualGoal();
         CombatEngine.INSTANCE.setEngaged(false);
         note(mc, "hunt stopped: " + reason);
@@ -230,6 +250,22 @@ public final class HuntController {
             stop(mc, player.isSpectator() ? "entered spectator" : "you died");
             return;
         }
+        long now = System.currentTimeMillis();
+        if (pausedByScreen(mc)) {
+            // A screen pauses the loop rather than ending it. The chat box is where these
+            // commands come from and an inventory is not the player reaching for the controls,
+            // so stopping here would mean #hunt dies the moment it is asked for a status.
+            //
+            // Nothing can make progress while it is paused, so every deadline is pushed
+            // forward by exactly the time spent paused. Without that, sorting loot for a
+            // minute during the walk home reads as "gave up walking back" and ends the hunt.
+            if (lastTickAt != 0L) {
+                shiftDeadlines(now - lastTickAt);
+            }
+            lastTickAt = now;
+            return;
+        }
+        lastTickAt = 0L;
         switch (phase) {
             case IDLE -> tickIdle(mc, player);
             case ENGAGE -> tickEngage(mc, player);
@@ -408,6 +444,49 @@ public final class HuntController {
         }
         double cos = player.getViewVector(1.0F).dot(delta.normalize());
         return Math.toDegrees(Math.acos(Mth.clamp(cos, -1.0D, 1.0D)));
+    }
+
+    /**
+     * Whether an open screen holds the loop up, which is decided by what the current phase
+     * actually needs to make progress.
+     *
+     * <p>Walking phases always stop: MovementController releases its keys and drops its path
+     * whenever a screen is up, and there is no option to change that, so waiting is the only
+     * thing to do.
+     *
+     * <p>Waiting and fighting only need the combat engine, and whether that keeps swinging
+     * with an inventory open is the player's own call - combatWhileScreenOpen, on by default.
+     * Following it means one rule for "does an open screen stop me hitting things" instead of
+     * two: a hunt that freezes while the engine underneath it would happily keep swinging is
+     * a hunt that misses spawns for no reason the player asked for.
+     */
+    private boolean pausedByScreen(Minecraft mc) {
+        if (mc.screen == null) {
+            return false;
+        }
+        if (phase == Phase.LOOT || phase == Phase.RETURN) {
+            return true;
+        }
+        return !config.combatWhileScreenOpen;
+    }
+
+    /** Gives back the time a screen was open, so a paused hunt does not time out. */
+    private void shiftDeadlines(long delta) {
+        if (delta <= 0L) {
+            return;
+        }
+        if (dropDeadline != 0L) {
+            dropDeadline += delta;
+        }
+        if (returnDeadline != 0L) {
+            returnDeadline += delta;
+        }
+        if (engageDeadline != 0L) {
+            engageDeadline += delta;
+        }
+        if (nextBurstAt != 0L) {
+            nextBurstAt += delta;
+        }
     }
 
     private long gap() {

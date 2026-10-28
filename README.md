@@ -349,6 +349,17 @@ if (!isMouseGrabbed() || !minecraft.isWindowActive()) {
 
 打开 GUI（背包、聊天框）**不算**介入，不会终止循环——所以仍然可以中途敲 `#hunt status` 看状态。
 
+GUI 打开期间按阶段处理：
+
+| 阶段 | 有 GUI 时 | 原因 |
+| --- | --- | --- |
+| `IDLE` / `ENGAGE` | 跟随 `combatWhileScreenOpen`（默认 `true` ⇒ **照常索敌、发爆发、挥刀**） | 这两个阶段只依赖战斗引擎，引擎开不开界面打由你自己定，hunt 就跟着同一条规则，不另搞一套 |
+| `LOOT` / `RETURN` | **暂停** | 依赖寻路，而 `MovementController` 遇到界面一律松键，没有配置项 |
+
+暂停期间所有超时计时同步顺延，不会出现"打开背包整理一分钟 → 归位超时 → 判定走不回去"这种误杀。`CloudPickController.press()`（爆发键走的就是它）不看界面，所以开着背包也能正常发爆发。
+
+注意命令本身就是在聊天框里敲的：`#hunt` 是在 `ClientPacketListener#sendChat` 里同步拦截的，执行那一刻聊天框还开着，所以启动**不看有没有 GUI**（早期版本那句"先关掉界面"直接让 `#hunt` 永远起不来，已删）。
+
 **注意事项**
 
 - 三个爆发键走的是 `CloudPickController`，和 `#cp send` 同一条路，因此**受 `cloudPick` 总闸和白名单约束**：模块没开或键名不合法就发不出去。`#hunt` 启动时会先检查，不满足直接拒绝并说明原因。
