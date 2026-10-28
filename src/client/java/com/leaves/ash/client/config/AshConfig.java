@@ -104,6 +104,26 @@ public final class AshConfig {
     public double attackFovDeg = 120.0;
 
     /**
+     * Swing at anything within reach regardless of where the camera points.
+     *
+     * false (default): aiming, the view cone and line of sight all apply, exactly as
+     * described above.
+     *
+     * true: every one of those three checks is dropped at once - no camera steering, no
+     * view cone, no raycast for cover - and maxReach is left as the only thing standing
+     * between the engine and a swing. This exists for the mob that gets stuck half inside
+     * a block: only its head shows, the raycast to its centre hits stone, and an unattended
+     * client has nobody to nudge the view for it. Vanilla and Paper accept the interact
+     * packet on distance, so the hit lands.
+     *
+     * The cost is what you would expect: the engine will also swing at something through a
+     * wall, which no human does. Turn it on for one session, watch whether you get kicked
+     * for a while, and leave it on only if nothing happens. rotateToTarget, attackFovDeg
+     * and requireLineOfSight are all still read - they simply stop gating anything.
+     */
+    public boolean ignoreViewConstraints = false;
+
+    /**
      * Stop steering the camera for a moment after every swing. Without this the view
      * tracks a mob through its own knockback, which reads as an aimbot. With it the
      * crosshair stays where it was, the mob flies out of it, and the next swing starts
@@ -205,10 +225,122 @@ public final class AshConfig {
     public int autoRespawnMinMs = 900;
     public int autoRespawnMaxMs = 2400;
 
+    // ---- eating ----
+    //
+    // The other way an unattended session ends. Standing somewhere nothing can reach you
+    // keeps the mobs off the health bar and does nothing at all about the hunger bar, so
+    // without this the session dies of starvation hours in, with no combat log to explain it.
+
+    /**
+     * Eat from one fixed hotbar slot once the food level drops to autoEatBelowFood.
+     *
+     * The slot is fixed on purpose. There is no inventory scan, no "is this edible" test and
+     * no fallback to another stack: one slot, and if it is empty the answer is that there is
+     * no food. Everything else would be this client guessing at the contents of the inventory
+     * and eating whatever it guessed wrong about.
+     */
+    public boolean autoEat = true;
+
+    /** Hotbar slot, 1-9 as numbered on screen. Put the food stack here and leave it there. */
+    public int autoEatSlot = 8;
+
+    /**
+     * Start a meal when the food level is at or below this. 1 by default: the last half drum
+     * stick, which is as late as it can be left without the session dying first.
+     */
+    public int autoEatBelowFood = 1;
+
+    /**
+     * Give up on the current meal after this long. A stack that is not food, or a server that
+     * refuses the use, would otherwise keep the hotbar switched forever.
+     */
+    public int autoEatTimeoutMs = 8000;
+
     /** report "vanilla" on the minecraft:brand channel instead of "fabric" */
     public boolean restoreVanillaBrand = true;
 
+    // ---- hunt (stationary spawn camping loop) ----
+    //
+    // Only the loop's own numbers live here. What it fights is still decided by nameFilters,
+    // how far it reaches is still maxReach, and how it gets around is still the A* walker's
+    // settings - the loop just sequences pieces that are already configured above.
+
+    /**
+     * The keys fired, in order, once per cycle, the moment a target is locked on.
+     *
+     * Same naming rules and same whitelist as cloudPickKeys: A-Z, 1-9, F1-F12, upper cased on
+     * load. Each one goes out as a single type=10 press, spaced by a randomised gap below, which
+     * is what #cp send would have produced for the same key.
+     */
+    public String huntBurstKeys = "R,G,C";
+
+    /**
+     * Gap between two burst keys, randomised inside this window.
+     *
+     * Three packets inside the same tick would be a shape no hand produces; a few hundred
+     * milliseconds apart it reads as mashing a rotation, which is what it is substituting for.
+     */
+    public int huntBurstGapMinMs = 90;
+    public int huntBurstGapMaxMs = 180;
+
+    /**
+     * How far from where the target died to look for drops.
+     *
+     * Deliberately the only radius in the loop: it decides what is worth walking to, and
+     * nothing about it touches the reach check that decides what can be attacked.
+     */
+    public double huntLootRadius = 3.0;
+
+    /**
+     * How long to keep trying for one drop before leaving it and moving to the next.
+     *
+     * A drop can be unreachable - landed on a ledge, inside a block, or behind something the
+     * planner will not path through - and a loop with no way out of that is a loop that
+     * hangs. Giving up on one item is the cheap exit.
+     */
+    public int huntLootTimeoutMs = 4000;
+
+    /**
+     * How long to keep swinging at one target before calling the cycle a loss.
+     *
+     * Burst keys have cooldowns and a mob can survive one rotation. This is the ceiling
+     * after which the loop walks home and waits for the next spawn instead of standing
+     * there hitting something it cannot finish.
+     */
+    public int huntEngageTimeoutMs = 30000;
+
+    /**
+     * How long the walk home may take before the loop gives up on it.
+     *
+     * <p>The walker's own abort conditions cover most of it, but not all: opening a screen
+     * makes it stop in place without giving up, and it would sit there indefinitely. This
+     * is the backstop that ends the hunt instead of leaving it half-run.
+     */
+    public int huntReturnTimeoutMs = 30000;
+
+    /**
+     * How close to walk to a drop before expecting it to be collected.
+     *
+     * Vanilla picks an item up when the player's box overlaps the item's, roughly inside a
+     * block, which is far closer than combat ever needs to walk. It cannot simply reuse
+     * approachStopDistance, since loosening that to reach items would walk the player into
+     * a mob's face during a fight.
+     */
+    public double huntLootStopDistance = 0.6;
+
+    /** huntBurstKeys split, trimmed and upper-cased once at load time */
+    private final List<String> parsedHuntBurstKeys = new ArrayList<>();
+
+    public List<String> huntBurstKeys() {
+        return Collections.unmodifiableList(parsedHuntBurstKeys);
+    }
+
     // ---- cloud pick (yslelf.cloudpick plugin channel) ----
+    //
+    // The handshake has no knob here on purpose. It is sent on demand with #cp handshake and
+    // nothing else, because a client cannot reliably tell which server it is talking to:
+    // behind a proxy the connection survives the switch, and a dimension change or a death
+    // rebuilds the level exactly like a real switch does.
 
     /**
      * Master switch for the CloudPick module. Off by default.
@@ -218,9 +350,6 @@ public final class AshConfig {
      * stays silent until it is switched on for a server that actually runs the mod.
      */
     public boolean cloudPick = false;
-
-    /** how long after joining to declare; the real mod is not instant either */
-    public int cloudPickHandshakeDelayMs = 800;
 
     /**
      * The keys to offer, comma separated, e.g. I,J,K,L.
@@ -310,6 +439,7 @@ public final class AshConfig {
 
         rotateToTarget = getBool(props, "rotateToTarget", rotateToTarget);
         attackFovDeg = clamp(getDouble(props, "attackFovDeg", attackFovDeg), 10.0, 360.0);
+        ignoreViewConstraints = getBool(props, "ignoreViewConstraints", ignoreViewConstraints);
 
         freezeAimAfterAttack = getBool(props, "freezeAimAfterAttack", freezeAimAfterAttack);
         aimFreezeMinMs = Math.max(0, getInt(props, "aimFreezeMinMs", aimFreezeMinMs));
@@ -352,18 +482,32 @@ public final class AshConfig {
         autoRespawnMinMs = Math.max(0, getInt(props, "autoRespawnMinMs", autoRespawnMinMs));
         autoRespawnMaxMs = Math.max(autoRespawnMinMs, getInt(props, "autoRespawnMaxMs", autoRespawnMaxMs));
 
+        autoEat = getBool(props, "autoEat", autoEat);
+        autoEatSlot = (int) clamp(getInt(props, "autoEatSlot", autoEatSlot), 1.0, 9.0);
+        autoEatBelowFood = (int) clamp(getInt(props, "autoEatBelowFood", autoEatBelowFood), 0.0, 19.0);
+        autoEatTimeoutMs = Math.max(1000, getInt(props, "autoEatTimeoutMs", autoEatTimeoutMs));
+
         toggleMode = getBool(props, "toggleMode", toggleMode);
         keyCode = getInt(props, "keyCode", keyCode);
         restoreVanillaBrand = getBool(props, "restoreVanillaBrand", restoreVanillaBrand);
         debug = getBool(props, "debug", debug);
         scanManualAttacks = getBool(props, "scanManualAttacks", scanManualAttacks);
 
+        huntBurstKeys = props.getProperty("huntBurstKeys", huntBurstKeys);
+        huntBurstGapMinMs = Math.max(0, getInt(props, "huntBurstGapMinMs", huntBurstGapMinMs));
+        huntBurstGapMaxMs = Math.max(huntBurstGapMinMs, getInt(props, "huntBurstGapMaxMs", huntBurstGapMaxMs));
+        huntLootRadius = clamp(getDouble(props, "huntLootRadius", huntLootRadius), 1.0, 16.0);
+        huntLootTimeoutMs = Math.max(500, getInt(props, "huntLootTimeoutMs", huntLootTimeoutMs));
+        huntEngageTimeoutMs = Math.max(1000, getInt(props, "huntEngageTimeoutMs", huntEngageTimeoutMs));
+        huntReturnTimeoutMs = Math.max(2000, getInt(props, "huntReturnTimeoutMs", huntReturnTimeoutMs));
+        huntLootStopDistance = clamp(getDouble(props, "huntLootStopDistance", huntLootStopDistance), 0.3, 2.0);
+
         cloudPick = getBool(props, "cloudPick", cloudPick);
-        cloudPickHandshakeDelayMs = Math.max(0, getInt(props, "cloudPickHandshakeDelayMs", cloudPickHandshakeDelayMs));
         cloudPickKeys = props.getProperty("cloudPickKeys", cloudPickKeys);
 
         parseFilters();
         parseCloudPickKeys();
+        parseHuntBurstKeys();
         if (cloudPick && parsedCloudPickKeys.isEmpty()) {
             System.out.println("[ash] cloudPick is on but cloudPickKeys is empty: set cloudPickKeys=I,J,K,L in " + PATH + ".");
         }
@@ -392,6 +536,7 @@ public final class AshConfig {
         props.setProperty("retargetDelayMs", String.valueOf(retargetDelayMs));
         props.setProperty("rotateToTarget", String.valueOf(rotateToTarget));
         props.setProperty("attackFovDeg", String.valueOf(attackFovDeg));
+        props.setProperty("ignoreViewConstraints", String.valueOf(ignoreViewConstraints));
         props.setProperty("freezeAimAfterAttack", String.valueOf(freezeAimAfterAttack));
         props.setProperty("aimFreezeMinMs", String.valueOf(aimFreezeMinMs));
         props.setProperty("aimFreezeMaxMs", String.valueOf(aimFreezeMaxMs));
@@ -428,13 +573,24 @@ public final class AshConfig {
         props.setProperty("autoRespawn", String.valueOf(autoRespawn));
         props.setProperty("autoRespawnMinMs", String.valueOf(autoRespawnMinMs));
         props.setProperty("autoRespawnMaxMs", String.valueOf(autoRespawnMaxMs));
+        props.setProperty("autoEat", String.valueOf(autoEat));
+        props.setProperty("autoEatSlot", String.valueOf(autoEatSlot));
+        props.setProperty("autoEatBelowFood", String.valueOf(autoEatBelowFood));
+        props.setProperty("autoEatTimeoutMs", String.valueOf(autoEatTimeoutMs));
         props.setProperty("toggleMode", String.valueOf(toggleMode));
         props.setProperty("keyCode", String.valueOf(keyCode));
         props.setProperty("restoreVanillaBrand", String.valueOf(restoreVanillaBrand));
         props.setProperty("debug", String.valueOf(debug));
         props.setProperty("scanManualAttacks", String.valueOf(scanManualAttacks));
+        props.setProperty("huntBurstKeys", huntBurstKeys);
+        props.setProperty("huntBurstGapMinMs", String.valueOf(huntBurstGapMinMs));
+        props.setProperty("huntBurstGapMaxMs", String.valueOf(huntBurstGapMaxMs));
+        props.setProperty("huntLootRadius", String.valueOf(huntLootRadius));
+        props.setProperty("huntLootTimeoutMs", String.valueOf(huntLootTimeoutMs));
+        props.setProperty("huntEngageTimeoutMs", String.valueOf(huntEngageTimeoutMs));
+        props.setProperty("huntReturnTimeoutMs", String.valueOf(huntReturnTimeoutMs));
+        props.setProperty("huntLootStopDistance", String.valueOf(huntLootStopDistance));
         props.setProperty("cloudPick", String.valueOf(cloudPick));
-        props.setProperty("cloudPickHandshakeDelayMs", String.valueOf(cloudPickHandshakeDelayMs));
         props.setProperty("cloudPickKeys", cloudPickKeys);
 
         try {
@@ -507,6 +663,25 @@ public final class AshConfig {
             }
             parsedCloudPickKeys.add(trimmed);
             parsedCloudPickCodes.put(CloudPickProtocol.glfwCodeFor(trimmed), trimmed);
+        }
+    }
+
+    private void parseHuntBurstKeys() {
+        parsedHuntBurstKeys.clear();
+        if (huntBurstKeys == null) {
+            return;
+        }
+        for (String part : huntBurstKeys.split(",")) {
+            String trimmed = part.trim().toUpperCase(Locale.ROOT);
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            if (!CloudPickProtocol.isValidKeyName(trimmed)) {
+                System.out.println("[ash] ignoring huntBurstKeys entry \"" + trimmed
+                        + "\" - only A-Z, 1-9 and F1-F12 are supported");
+                continue;
+            }
+            parsedHuntBurstKeys.add(trimmed);
         }
     }
 

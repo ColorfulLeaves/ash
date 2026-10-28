@@ -6,7 +6,10 @@ import com.leaves.ash.client.cloudpick.CloudPickController;
 import com.leaves.ash.client.command.ClientCommands;
 import com.leaves.ash.client.config.AshConfig;
 import com.leaves.ash.client.fish.FishingController;
+import com.leaves.ash.client.hunt.HuntController;
 import com.leaves.ash.client.nav.MovementController;
+import com.leaves.ash.client.player.AutoEatController;
+import com.leaves.ash.client.player.LookController;
 import com.leaves.ash.client.player.RespawnHandler;
 import net.fabricmc.api.ClientModInitializer;
 
@@ -27,7 +30,10 @@ public class AshClient implements ClientModInitializer {
         MovementController.INSTANCE.setConfig(CONFIG);
         FishingController.INSTANCE.setConfig(CONFIG);
         RespawnHandler.INSTANCE.setConfig(CONFIG);
+        LookController.INSTANCE.setConfig(CONFIG);
+        AutoEatController.INSTANCE.setConfig(CONFIG);
         CloudPickController.INSTANCE.setConfig(CONFIG);
+        HuntController.INSTANCE.setConfig(CONFIG);
         Ash.LOGGER.info("ash client ready (attack key = {}, toggle = {}, approach = {})",
                 CONFIG.keyCode, CONFIG.toggleMode, CONFIG.autoApproach);
     }
@@ -42,10 +48,9 @@ public class AshClient implements ClientModInitializer {
      * planned against the old numbers, so it all gets dropped: the walk target, the A* path,
      * held movement keys, the queued script, the locked combat target and the aim controller.
      * The attack toggle itself is switched off too, so after a reload the engine is in a
-     * known state rather than half-applying a changed reach or cooldown.
-     *
-     * The CloudPick module is reset as well, so it declares itself again on the next tick
-     * against the freshly read channel and delay.
+     * known state rather than half-applying a changed reach or cooldown. An in-flight #see is
+     * dropped with it, since it would otherwise finish turning at the new per tick cap
+     * toward an angle nobody remembers asking for.
      */
     public static void reloadEverything() {
         CONFIG.load();
@@ -55,5 +60,8 @@ public class AshClient implements ClientModInitializer {
         FishingController.INSTANCE.hardReset();
         RespawnHandler.INSTANCE.hardReset();
         CloudPickController.INSTANCE.hardReset();
+        AutoEatController.INSTANCE.hardReset();
+        LookController.INSTANCE.cancel();
+        HuntController.INSTANCE.hardReset();
     }
 }

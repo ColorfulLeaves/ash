@@ -65,6 +65,20 @@ public final class CombatEngine {
     /** toggle mode: set by the GLFW key callback, consumed on the next tick */
     private boolean active;
     private boolean togglePending;
+    /**
+     * Set while #hunt is driving the engine from a command. It takes both the toggle key and
+     * toggle mode out of the loop: a hunt has to be able to engage without anyone touching the
+     * keyboard, and it must not be silently disengaged a tick later because the key is up.
+     */
+    private boolean externallyEngaged;
+
+    /**
+     * Set while another module needs the hands, which today means the auto eater. The toggle
+     * is left alone - whatever the player asked for is still what happens once the meal is
+     * over - but no swing goes out while this is true, and the locked target is dropped
+     * instead of being kept warm.
+     */
+    private boolean suppressed;
 
     /** true only while this engine is inside MultiPlayerGameMode#attack, so the
      *  debug scanner can tell our swings apart from the player's own */
@@ -95,6 +109,8 @@ public final class CombatEngine {
     public void resetAll() {
         active = false;
         togglePending = false;
+        suppressed = false;
+        externallyEngaged = false;
         target = null;
         targetLockedAt = 0L;
         reactionUntil = 0L;
@@ -106,6 +122,55 @@ public final class CombatEngine {
 
     public boolean isActive() {
         return active;
+    }
+
+    /**
+    /**
+     * Borrow the hands for a moment. Called by the auto eater for the whole meal, so no
+     * swing is ever issued with food in hand and no swing interrupts a bite.
+     */
+    public void setSuppressed(boolean value) {
+        suppressed = value;
+    }
+
+    public boolean isSuppressed() {
+        return suppressed;
+    }
+
+    /**
+     * Engages or disengages the engine directly. This is what #hunt uses instead of the
+     * toggle key, so a hunt can arm the engine from a chat command.
+     */
+    public void setEngaged(boolean wanted) {
+        externallyEngaged = wanted;
+        active = wanted;
+        togglePending = false;
+        if (wanted) {
+            target = null;
+            aim.reset();
+        } else {
+            release();
+        }
+    }
+
+    /**
+     * The mob currently locked on, or null when nothing qualifies.
+     *
+     * <p>Exposed for #hunt, which needs to notice a spawn the moment it happens. Reading it
+     * is free: the engine has already done the scan for this tick, so this is the same answer
+     * the engine itself is acting on rather than a second opinion.
+     */
+    public Entity target() {
+        return target;
+    }
+
+    /**
+     * True when this engine is writing rotation every tick, which is what #see has to yield
+     * to. Active alone is not enough: with rotateToTarget off the camera is left to whoever
+     * owns it, and without a locked target there is nothing to aim at this tick anyway.
+     */
+    public boolean ownsCamera() {
+        return config != null && config.rotateToTarget && !config.ignoreViewConstraints && target != null;
     }
 
     /** Called once per game tick from the head of Minecraft#tick. */
@@ -176,7 +241,9 @@ public final class CombatEngine {
             MovementController.INSTANCE.clearGoal();
         }
 
-        if (config.rotateToTarget && now >= aimFrozenUntil) {
+        // with the view released there is nothing to steer toward, and writing rotation
+        // would also keep LookController locked out of the camera for no reason
+        if (config.rotateToTarget && !config.ignoreViewConstraints && now >= aimFrozenUntil) {
             aim.aimAt(player, target, config, now);
         }
 
@@ -191,18 +258,20 @@ public final class CombatEngine {
             retargetAfter = now + config.retargetDelayMs;
             return;
         }
-        if (config.requireLineOfSight && !hasLineOfSight(mc, player, target)) {
-            return;
-        }
-        if (config.rotateToTarget) {
-            if (!aim.isAligned(player, target, config)) {
+        if (!config.ignoreViewConstraints) {
+            if (config.requireLineOfSight && !hasLineOfSight(mc, player, target)) {
                 return;
             }
-        } else if (!withinViewCone(player, target)) {
-            // it walked behind us while we were locked on; drop it instead of swinging backwards
-            target = null;
-            retargetAfter = now + config.retargetDelayMs;
-            return;
+            if (config.rotateToTarget) {
+                if (!aim.isAligned(player, target, config)) {
+                    return;
+                }
+            } else if (!withinViewCone(player, target)) {
+                // it walked behind us while we were locked on; drop it instead of swinging backwards
+                target = null;
+                retargetAfter = now + config.retargetDelayMs;
+                return;
+            }
         }
         if (config.waitForWeaponCooldown && player.getAttackStrengthScale(0.0F) < config.weaponCooldownThreshold) {
             return;
@@ -223,6 +292,11 @@ public final class CombatEngine {
     }
 
     private boolean resolveEngagement(Minecraft mc) {
+        if (externallyEngaged) {
+            // #hunt owns the toggle, but the eater still outranks it: a hunt arm does not
+            // authorise a swing while there is food in hand
+            return active && !suppressed;
+        }
         if (config.toggleMode) {
             if (togglePending) {
                 togglePending = false;
@@ -232,16 +306,18 @@ public final class CombatEngine {
                 if (active && !config.isTargetingConfigured()) {
                     // shown whether or not debug is on: this misconfiguration is silent otherwise
                     actionBar(mc, "nameFilters is empty - nothing will be attacked");
+                } else if (active && config.ignoreViewConstraints) {
+                    actionBar(mc, "view released: swinging at anything in reach, cover included");
                 } else if (active && !config.rotateToTarget && config.attackFovDeg >= 360.0) {
                     actionBar(mc, "no aim and no FOV limit: targets directly behind you are fair game");
                 }
                 debug(mc, active ? "engaged" : "idle");
             }
-            return active;
+            return active && !suppressed;
         }
         boolean held = InputConstants.isKeyDown(mc.getWindow().getWindow(), config.keyCode);
         active = held;
-        return held;
+        return held && !suppressed;
     }
 
     private void swing(Minecraft mc, LocalPlayer player, Entity target) {
@@ -300,11 +376,13 @@ public final class CombatEngine {
             if (!inReach(entity, player, config)) {
                 continue;
             }
-            if (!config.rotateToTarget && !withinViewCone(player, entity)) {
-                continue;
-            }
-            if (config.requireLineOfSight && !hasLineOfSight(mc, player, entity)) {
-                continue;
+            if (!config.ignoreViewConstraints) {
+                if (!config.rotateToTarget && !withinViewCone(player, entity)) {
+                    continue;
+                }
+                if (config.requireLineOfSight && !hasLineOfSight(mc, player, entity)) {
+                    continue;
+                }
             }
             double score = player.getEyePosition().distanceTo(entity.getBoundingBox().getCenter());
             if (score < bestScore) {

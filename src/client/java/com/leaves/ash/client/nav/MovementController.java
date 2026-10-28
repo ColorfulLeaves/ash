@@ -43,6 +43,8 @@ public final class MovementController {
 
     /** set by #goto; works whether or not the combat toggle is engaged */
     private Vec3 manualGoal;
+    /** arrival threshold for the manual goal; negative means fall back to approachStopDistance */
+    private double manualStopDistance = -1.0D;
     /** set by the combat engine when autoApproach cannot find anything in reach */
     private Vec3 goal;
     private Vec3 pathGoal;
@@ -86,18 +88,41 @@ public final class MovementController {
     }
 
     public void setManualGoal(Vec3 manualGoal) {
+        setManualGoal(manualGoal, -1.0D);
+    }
+
+    /**
+     * A manual goal carrying its own arrival threshold.
+     *
+     * <p>#hunt needs this for drops. Vanilla collects an item when the player's box overlaps
+     * the item's, which is roughly within a block of it - far closer than the distance combat
+     * is happy to stop at. It cannot just tighten approachStopDistance for the occasion,
+     * because that same threshold is what keeps the player from walking into a mob's face.
+     */
+    public void setManualGoal(Vec3 manualGoal, double stopDistance) {
         this.manualGoal = manualGoal;
+        this.manualStopDistance = stopDistance > 0.0 ? stopDistance : -1.0D;
         blockedUntil = 0L;
         fluidSince = 0L;
     }
 
     public void clearManualGoal() {
         this.manualGoal = null;
+        this.manualStopDistance = -1.0D;
         abort();
     }
 
     public boolean isBlocked() {
         return System.currentTimeMillis() < blockedUntil;
+    }
+
+    /**
+     * True while there is still somewhere to walk to. Note that this also means the camera:
+     * every tick the walker yaws toward the current waypoint, so anything else trying to own
+     * rotation would produce two contradicting writes per tick.
+     */
+    public boolean isNavigating() {
+        return manualGoal != null || goal != null || !path.isEmpty();
     }
 
     /**
@@ -136,6 +161,7 @@ public final class MovementController {
     /** Called when the world is swapped out entirely. */
     public void hardReset() {
         manualGoal = null;
+        manualStopDistance = -1.0D;
         goal = null;
         abort();
         pathGoal = null;
@@ -176,9 +202,11 @@ public final class MovementController {
         }
 
         double distanceToGoal = active.distanceTo(player.position());
-        if (distanceToGoal <= config.approachStopDistance) {
+        double stopDistance = manualStopDistance > 0.0 ? manualStopDistance : config.approachStopDistance;
+        if (distanceToGoal <= stopDistance) {
             if (manual) {
                 manualGoal = null;
+                manualStopDistance = -1.0D;
             }
             reset();
             return;

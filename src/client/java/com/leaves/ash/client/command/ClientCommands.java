@@ -7,7 +7,10 @@ import com.leaves.ash.client.combat.CombatEngine;
 import com.leaves.ash.client.config.AshConfig;
 import com.leaves.ash.client.debug.EntityScanner;
 import com.leaves.ash.client.fish.FishingController;
+import com.leaves.ash.client.hunt.HuntController;
 import com.leaves.ash.client.nav.MovementController;
+import com.leaves.ash.client.player.AutoEatController;
+import com.leaves.ash.client.player.LookController;
 import com.leaves.ash.client.player.RespawnHandler;
 import com.leaves.ash.client.util.Names;
 import net.minecraft.client.Minecraft;
@@ -88,6 +91,9 @@ public final class ClientCommands {
             case "near" -> near(args);
             case "cp" -> cloudPick(args);
             case "help" -> help();
+            case "see" -> see(args);
+            case "hunt" -> hunt(args);
+            case "eat" -> eat(args);
             default -> reply("unknown command: #" + name);
         }
     }
@@ -155,6 +161,7 @@ public final class ClientCommands {
     private void stop() {
         clearQueue();
         MovementController.INSTANCE.clearManualGoal();
+        HuntController.INSTANCE.stop(Minecraft.getInstance(), "stopped by hand");
         reply("stopped");
     }
 
@@ -206,6 +213,55 @@ public final class ClientCommands {
         RespawnHandler.INSTANCE.hardReset();
         reply("auto respawn = " + config.autoRespawn
                 + " (" + config.autoRespawnMinMs + "-" + config.autoRespawnMaxMs + "ms after death)");
+    }
+
+    /**
+     * #eat on its own eats now, whatever the food level is, which is also the way to test the
+     * whole path without waiting to be starving. #eat on|off is the persistent switch.
+     */
+    private void eat(String args) {
+        Minecraft mc = Minecraft.getInstance();
+        AshConfig config = AshClient.CONFIG;
+        if (config == null) {
+            reply("no config");
+            return;
+        }
+        String mode = args.trim().toLowerCase();
+        switch (mode) {
+            case "" -> AutoEatController.INSTANCE.startNow(mc);
+            case "on", "start" -> {
+                if (!config.autoEat) {
+                    config.autoEat = true;
+                    config.save();
+                }
+                reply("auto eat = on (slot " + config.autoEatSlot + ", below food "
+                        + config.autoEatBelowFood + ")");
+            }
+            case "off", "stop" -> {
+                if (config.autoEat) {
+                    config.autoEat = false;
+                    config.save();
+                }
+                AutoEatController.INSTANCE.abort(mc);
+                reply("auto eat = off");
+            }
+            case "status" -> {
+                LocalPlayer player = mc.player;
+                if (player == null) {
+                    reply("no player");
+                    return;
+                }
+                int slot = Mth.clamp(config.autoEatSlot - 1, 0, 8);
+                reply("food " + player.getFoodData().getFoodLevel() + "/20, slot "
+                        + config.autoEatSlot + " holds "
+                        + (player.getInventory().getItem(slot).isEmpty()
+                        ? "nothing" : player.getInventory().getItem(slot).getCount() + "x "
+                        + player.getInventory().getItem(slot).getHoverName().getString())
+                        + ", auto eat = " + config.autoEat
+                        + (AutoEatController.INSTANCE.isEating() ? ", eating now" : ""));
+            }
+            default -> reply("usage: #eat [on|off|status]");
+        }
     }
 
     private void run(String args) {
@@ -269,6 +325,107 @@ public final class ClientCommands {
                 player.level().dimension().location()));
     }
 
+    /**
+     * Absolute facing on demand, without a mouse.
+     *
+     * Over a remote session MouseHandler throws its accumulated pointer offset away whenever
+     * the window does not own a grabbed pointer, which is exactly when you most want to look
+     * somewhere. This bypasses that path: the angle comes from the chat line and is closed on
+     * at the same per tick cap the combat aim uses, so the server receives a sweep.
+     */
+    private void see(String args) {
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer player = mc.player;
+        if (player == null) {
+            reply("no player");
+            return;
+        }
+        String trimmed = args.trim();
+        if (trimmed.isEmpty()) {
+            reply(String.format("looking %.1f / %.1f   usage: #see <yaw> [pitch]   e.g. #see 180  or  #see -90 -20",
+                    Mth.wrapDegrees(player.getYRot()), player.getXRot()));
+            return;
+        }
+        String[] parts = trimmed.split("\\s+");
+        double yaw;
+        double pitch = player.getXRot();
+        try {
+            yaw = Double.parseDouble(parts[0]);
+            if (parts.length > 1) {
+                pitch = Double.parseDouble(parts[1]);
+            }
+        } catch (NumberFormatException e) {
+            reply("usage: #see <yaw> [pitch]   e.g. #see 180  or  #see -90 -20");
+            return;
+        }
+        String owner = LookController.INSTANCE.look(player, yaw, pitch);
+        if (owner != null) {
+            reply("cannot turn: " + owner + " owns the camera right now");
+        }
+    }
+
+    /**
+     * Starts or stops the stationary hunt loop.
+     *
+     * <pre>
+     *   #hunt           watch from where you stand, hold the facing you issued it with
+     *   #hunt x y z     watch that spot from where you stand
+     *   #hunt status    what the loop is doing right now
+     *   #hunt off       stop it
+     * </pre>
+     *
+     * The loop ends on its own if you die, and the moment you touch a movement key, since
+     * both mean the player has taken the controls back.
+     */
+    private void hunt(String args) {
+        Minecraft mc = Minecraft.getInstance();
+        String trimmed = args.trim();
+        if ("off".equalsIgnoreCase(trimmed) || "stop".equalsIgnoreCase(trimmed)) {
+            if (HuntController.INSTANCE.isActive()) {
+                HuntController.INSTANCE.stop(mc, "stopped by hand");
+            } else {
+                reply("hunt is not running");
+            }
+            return;
+        }
+        if ("status".equalsIgnoreCase(trimmed)) {
+            reply("hunt = " + HuntController.INSTANCE.status());
+            return;
+        }
+        AshConfig config = AshClient.CONFIG;
+        if (config == null) {
+            reply("no config");
+            return;
+        }
+        Vec3 watch = null;
+        if (!trimmed.isEmpty()) {
+            LocalPlayer player = mc.player;
+            if (player == null) {
+                reply("no player");
+                return;
+            }
+            String[] parts = trimmed.split("\\s+");
+            if (parts.length < 3) {
+                reply("usage: #hunt [x y z]  |  #hunt status  |  #hunt off");
+                return;
+            }
+            try {
+                watch = new Vec3(coordinate(parts[0], player.getX()),
+                        coordinate(parts[1], player.getY()),
+                        coordinate(parts[2], player.getZ()));
+            } catch (NumberFormatException e) {
+                reply("bad coordinate: " + args);
+                return;
+            }
+        }
+        String problem = HuntController.INSTANCE.start(mc, watch);
+        if (problem != null) {
+            reply(problem);
+            return;
+        }
+        reply("hunting: waiting for a spawn, then bursting " + String.join(",", config.huntBurstKeys()));
+    }
+
     /** Shows exactly what is attackable right now, straight from the loaded config. */
     /**
      * Lists what is actually around you, with the exact name string the filter compares
@@ -321,7 +478,7 @@ public final class ClientCommands {
             // when the camera is left alone, reach is not the only thing that decides: the
             // target also has to be somewhere the current view direction plausibly covers
             String cone = "";
-            if (!config.rotateToTarget) {
+            if (!config.ignoreViewConstraints && !config.rotateToTarget) {
                 double angle = CombatEngine.angleOffCenter(player, entity);
                 boolean inside = config.attackFovDeg >= 360.0 || angle <= config.attackFovDeg * 0.5;
                 cone = String.format("  off=%3.0fdeg%s", angle, inside ? "" : " OUT");
@@ -458,8 +615,9 @@ public final class ClientCommands {
     }
 
     private void help() {
-        reply("#reload  #goto x y z  #stop  #debug  #run <path>  #wait <ms>  #where  #fish [on|off]  #respawn  #filters  #near [r]  #scan clear");
+        reply("#reload  #goto x y z  #stop  #debug  #run <path>  #wait <ms>  #see <yaw> [pitch]  #where  #fish [on|off]  #eat [on|off|status]  #respawn  #filters  #near [r]  #scan clear");
         reply("#cp  (cloud pick: on|off, keys, send <key>, handshake, raw <hex>)");
+        reply("#hunt  (spawn camping loop: [x y z] to watch a spot, status, off)");
     }
 
     private static double coordinate(String token, double origin) {

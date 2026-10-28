@@ -24,8 +24,7 @@ import java.util.Locale;
  *
  * <p>Two things happen here, and only two:
  * <ul>
- *   <li>once per connection it declares itself a short delay after joining, because without
- *       that the server accepts every later packet on the channel and acts on none of them</li>
+ *   <li>it declares us to the server, on demand only - see CloudPickController#sendHandshake</li>
  *   <li>it turns a key into a type=10 press, which is what makes the server run whatever
  *       that key is bound to - either a physical key named in cloudPickKeys going down, or
  *       one named by hand with #cp send</li>
@@ -62,10 +61,7 @@ public final class CloudPickController {
 
     private AshConfig config;
 
-    /** the connection the handshake was scheduled for; a different instance means a new session */
-    private ClientPacketListener session;
-    /** wall clock for the pending handshake; 0 means nothing scheduled */
-    private long handshakeAt;
+    /** whether a declaration has gone out since the last reset; purely informational */
     private boolean handshakeSent;
 
     private CloudPickController() {
@@ -76,13 +72,16 @@ public final class CloudPickController {
     }
 
     /**
-     * Full reset. Called on #reload and whenever the world is swapped or dropped: the
-     * handshake belongs to a connection, not to the config, so a new world has to declare
-     * itself again from scratch.
+     * Clears what little state there is, called on #reload.
+     *
+     * <p>Nothing is scheduled. The declaration is sent when you ask for it with #cp
+     * handshake and never otherwise, because none of the events a client can observe say
+     * reliably which server it is talking to: behind a proxy the connection survives the
+     * switch, and a dimension change or a death rebuilds the level exactly the way a real
+     * switch does. Watching any of them meant guessing, and guessing wrong either wasted a
+     * packet every respawn or silently skipped the one declaration that mattered.
      */
     public void hardReset() {
-        session = null;
-        handshakeAt = 0L;
         handshakeSent = false;
         pending.clear();
     }
@@ -95,34 +94,23 @@ public final class CloudPickController {
         if (config == null || !config.enabled || !config.cloudPick) {
             return;
         }
-        ClientPacketListener connection = mc.getConnection();
-        if (connection == null || mc.player == null) {
-            if (session != null) {
-                hardReset();
-            }
+        if (mc.getConnection() == null || mc.player == null) {
             return;
-        }
-        if (session != connection) {
-            // new session: the server has no idea who we are until the declaration arrives
-            session = connection;
-            handshakeSent = false;
-            handshakeAt = System.currentTimeMillis() + config.cloudPickHandshakeDelayMs;
-        }
-        if (handshakeAt != 0L && System.currentTimeMillis() >= handshakeAt) {
-            handshakeAt = 0L;
-            sendHandshake(mc);
         }
         while (!pending.isEmpty()) {
             press(mc, pending.poll());
         }
     }
 
+    /**
+     * Declares us to whatever server we are on right now. Without it the server accepts the
+     * key packets and acts on none of them.
+     */
     public void sendHandshake(Minecraft mc) {
         if (!send(mc, CloudPickProtocol.handshake())) {
             return;
         }
         handshakeSent = true;
-        handshakeAt = 0L;
         note(mc, "cloudpick handshake sent");
     }
 
