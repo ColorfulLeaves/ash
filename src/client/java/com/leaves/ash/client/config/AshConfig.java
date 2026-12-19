@@ -60,7 +60,7 @@ public final class AshConfig {
      * id, so "zombie" and "minecraft:zombie" both work. An empty WHITELIST attacks
      * nothing, which is the safe direction to fail in.
      */
-    public String nameFilters = "";
+    public String nameFilters = "宝箱, 航海包, LV., 女王, 梦璃, 傀儡, 阁主, 楼阁, 心魔, 冥界, 亡魂, 牛头, 骷髅, 罗刹, 夜叉, 禁忌之龙, 紫水晶龙, 魔界, 大魔王, 小树墩, 树人托鲁斯, 古森法师, 哈娜, 化龙, 半仙残魄, 白虎异乱, 狼骑士, 铁龙, 朱雀化龙, 发疯的神狼, 神界化神, 神兽·青龙, 虚空暗杀者, 恐怖羊头人";
     public FilterMode nameFilterMode = FilterMode.WHITELIST;
 
     /** time between "target appeared" and the first swing, in milliseconds */
@@ -82,26 +82,27 @@ public final class AshConfig {
     public int retargetDelayMs = 120;
 
     /**
-     * true (default): the camera is turned onto the target before every swing, the way a
+     * true: the camera is turned onto the target before every swing, the way a
      * player's hand on a mouse would. Costly side effect: it competes with
      * MovementController for yaw, so fighting while walking a #goto route turns into the
      * two of them arguing over the camera every tick.
      *
-     * false: the camera is never written to. Every swing goes out in whatever direction
-     * you already happen to face, so walking and fighting stop interfering completely.
+     * false (the tuned default here): the camera is never written to. Every swing goes out
+     * in whatever direction you already happen to face, so walking and fighting stop
+     * interfering completely.
      * Vanilla and Paper validate the interact packet by distance, not by view angle, so
      * the hits still land. What they do notice is a target standing behind you, which is
      * what attackFovDeg below exists to prevent.
      */
-    public boolean rotateToTarget = true;
+    public boolean rotateToTarget = false;
 
     /**
      * Full cone, in degrees, a target has to sit inside when rotateToTarget is false.
-     * 120 accepts roughly everything in front and to the sides. 360 disables the check,
-     * which means "anything within reach including directly behind you" - do that only
-     * if you know nobody is watching.
+     * 360 disables the check, which means "anything within reach including directly behind
+     * you" - do that only if you know nobody is watching. 120 accepts roughly everything
+     * in front and to the sides. Synced from the tuned config on 2026-12-20.
      */
-    public double attackFovDeg = 120.0;
+    public double attackFovDeg = 360.0;
 
     /**
      * Swing at anything within reach regardless of where the camera points.
@@ -191,7 +192,7 @@ public final class AshConfig {
     /** fraction of bites answered late, the way a distracted player would */
     public double fishSlowReactionChance = 0.08;
     public int fishSlowReactionMinMs = 900;
-    public int fishSlowReactionMaxMs = 2600;
+    public int fishSlowReactionMaxMs = 1600;
     /** gap between landing one fish and casting again */
     public int fishRecastMinMs = 800;
     public int fishRecastMaxMs = 1800;
@@ -220,8 +221,11 @@ public final class AshConfig {
      * unattended session survives a beating instead of sitting on the death screen all
      * night. This is LocalPlayer#respawn, which is exactly what the vanilla button calls:
      * one ServerboundClientCommandPacket(PERFORM_RESPAWN) and nothing else.
+     *
+     * <p>Off by default in the tuned config: that setup camps somewhere mobs cannot reach,
+     * so a death means something actually went wrong and the session should stop.
      */
-    public boolean autoRespawn = true;
+    public boolean autoRespawn = false;
     public int autoRespawnMinMs = 900;
     public int autoRespawnMaxMs = 2400;
 
@@ -245,10 +249,10 @@ public final class AshConfig {
     public int autoEatSlot = 8;
 
     /**
-     * Start a meal when the food level is at or below this. 1 by default: the last half drum
-     * stick, which is as late as it can be left without the session dying first.
+     * Start a meal when the food level is at or below this. 2 by default (synced from the
+     * tuned config): the last drum stick and a bit, with a little margin before starvation.
      */
-    public int autoEatBelowFood = 1;
+    public int autoEatBelowFood = 2;
 
     /**
      * Give up on the current meal after this long. A stack that is not food, or a server that
@@ -266,13 +270,18 @@ public final class AshConfig {
     // settings - the loop just sequences pieces that are already configured above.
 
     /**
-     * The keys fired, in order, once per cycle, the moment a target is locked on.
+     * The skill slots fired, in order, once per cycle, the moment a target is locked on.
      *
-     * Same naming rules and same whitelist as cloudPickKeys: A-Z, 1-9, F1-F12, upper cased on
-     * load. Each one goes out as a single type=10 press, spaced by a randomised gap below, which
-     * is what #cp send would have produced for the same key.
+     * <p>These are SLOTS, not key names: 1-6, the third byte of the hskill:cast frame. The old
+     * key-name form (R,G,C) went out on cloudpick:main and the server stopped acting on those
+     * packets; an entry that is not a slot 1-6 is dropped with a line in the log rather than
+     * being guessed at and sent somewhere wrong.
+     *
+     * <p>Which physical key casts which slot is a separate question, answered by skillKeys.
+     * The tuned config's old C,R,X,G value named keys on the old channel, so it cannot be
+     * carried over as a default here; 1,2,3 stays.
      */
-    public String huntBurstKeys = "R,G,C";
+    public String huntBurstKeys = "1,2,3";
 
     /**
      * Gap between two burst keys, randomised inside this window.
@@ -328,31 +337,27 @@ public final class AshConfig {
      */
     public double huntLootStopDistance = 0.6;
 
-    /** huntBurstKeys split, trimmed and upper-cased once at load time */
-    private final List<String> parsedHuntBurstKeys = new ArrayList<>();
+    /** huntBurstKeys split into slots 1-6 once at load time */
+    private final List<Integer> parsedHuntBurstSlots = new ArrayList<>();
 
-    public List<String> huntBurstKeys() {
-        return Collections.unmodifiableList(parsedHuntBurstKeys);
+    public List<Integer> huntBurstSlots() {
+        return Collections.unmodifiableList(parsedHuntBurstSlots);
     }
 
     // ---- cloud pick (yslelf.cloudpick plugin channel) ----
-    //
-    // The handshake has no knob here on purpose. It is sent on demand with #cp handshake and
-    // nothing else, because a client cannot reliably tell which server it is talking to:
-    // behind a proxy the connection survives the switch, and a dimension change or a death
-    // rebuilds the level exactly like a real switch does.
 
     /**
-     * Master switch for the CloudPick module. Off by default.
+     * Master switch for the CloudPick module. On by default (synced from the tuned config
+     * on 2026-12-20), because the server this build targets actually runs the mod.
      *
-     * This is the only place in ash that builds a packet by hand, and an unsolicited plugin
-     * message on a channel nobody listens to is a fingerprint as much as it is noise, so it
-     * stays silent until it is switched on for a server that actually runs the mod.
+     * This master switch covers the CloudPick channel only; skill casts go out on
+     * hskill:cast and are not gated by it. On a server without the mod an unsolicited
+     * plugin message is noise and a fingerprint alike, so switch this off there.
      */
-    public boolean cloudPick = false;
+    public boolean cloudPick = true;
 
     /**
-     * The keys to offer, comma separated, e.g. I,J,K,L.
+     * The keys to offer, comma separated, e.g. J,O,I,P,F12,V.
      *
      * A-Z, 1-9 and F1-F12 only, upper cased on load. Anything else is dropped with a line
      * in the log: those are the names the mod itself would put on the wire (it upper cases
@@ -360,9 +365,31 @@ public final class AshConfig {
      *
      * Case does not matter when typing them here - "i,j" becomes I,J.
      */
-    public String cloudPickKeys = "";
+    public String cloudPickKeys = "J,O,I,P,F12,V";
 
-    public boolean debug = false;
+    // ---- hskill:cast (skill slots) ----
+    //
+    // A separate channel from CloudPick. The server stopped accepting skill presses on
+    // cloudpick:main; casting a skill means sending a 3 byte frame on hskill:cast instead.
+    // The cloudPick master switch does not apply to this channel.
+
+    /**
+     * Physical keys that cast a skill, comma separated, e.g. R,F,G,Z,X,C.
+     *
+     * <p>The position in this list IS the skill slot: first accepted key casts slot 1, second
+     * slot 2, and so on up to slot 6. An entry that fails the whitelist is dropped with a log
+     * line, so the accepted keys keep a dense 1-based numbering. Same A-Z / 1-9 / F1-F12
+     * whitelist and same upper casing at load as cloudPickKeys, because the lookup comes from
+     * a real GLFW key event.
+     *
+     * <p>Unlike cloudPickKeys this needs no module switch - only the global enabled flag.
+     */
+    public String skillKeys = "R,F,G,Z,X,C";
+
+    /** upper bound of the slots the hskill:cast frame accepts */
+    public static final int MAX_SKILL_SLOT = 6;
+
+    public boolean debug = true;
 
     /** with debug on, log every entity you punch while sneaking with an empty hand */
     public boolean scanManualAttacks = true;
@@ -375,6 +402,12 @@ public final class AshConfig {
 
     /** the same keys indexed by GLFW code, so a physical press is looked up instead of mapped */
     private final Map<Integer, String> parsedCloudPickCodes = new HashMap<>();
+
+    /** skillKeys split, trimmed and upper-cased once at load time */
+    private final List<String> parsedSkillKeys = new ArrayList<>();
+
+    /** GLFW code to skill slot (1-6), built from the position in skillKeys */
+    private final Map<Integer, Integer> parsedSkillCodes = new HashMap<>();
 
     public List<String> filters() {
         return Collections.unmodifiableList(parsedNameFilters);
@@ -396,6 +429,20 @@ public final class AshConfig {
      */
     public String cloudPickKeyName(int glfwCode) {
         return parsedCloudPickCodes.get(glfwCode);
+    }
+
+    /** The configured skill keys in slot order, already upper cased. Position 0 is slot 1. */
+    public List<String> skillKeys() {
+        return Collections.unmodifiableList(parsedSkillKeys);
+    }
+
+    /**
+     * GLFW code to skill slot, built once at load.
+     *
+     * @return the slot 1-6 to cast, or null when this key is not bound to a skill
+     */
+    public Integer skillSlot(int glfwCode) {
+        return parsedSkillCodes.get(glfwCode);
     }
 
     public void load() {
@@ -504,10 +551,12 @@ public final class AshConfig {
 
         cloudPick = getBool(props, "cloudPick", cloudPick);
         cloudPickKeys = props.getProperty("cloudPickKeys", cloudPickKeys);
+        skillKeys = props.getProperty("skillKeys", skillKeys);
 
         parseFilters();
         parseCloudPickKeys();
-        parseHuntBurstKeys();
+        parseSkillKeys();
+        parseHuntBurstSlots();
         if (cloudPick && parsedCloudPickKeys.isEmpty()) {
             System.out.println("[ash] cloudPick is on but cloudPickKeys is empty: set cloudPickKeys=I,J,K,L in " + PATH + ".");
         }
@@ -592,6 +641,7 @@ public final class AshConfig {
         props.setProperty("huntLootStopDistance", String.valueOf(huntLootStopDistance));
         props.setProperty("cloudPick", String.valueOf(cloudPick));
         props.setProperty("cloudPickKeys", cloudPickKeys);
+        props.setProperty("skillKeys", skillKeys);
 
         try {
             Path parent = PATH.getParent();
@@ -666,22 +716,65 @@ public final class AshConfig {
         }
     }
 
-    private void parseHuntBurstKeys() {
-        parsedHuntBurstKeys.clear();
-        if (huntBurstKeys == null) {
+    private void parseSkillKeys() {
+        parsedSkillKeys.clear();
+        parsedSkillCodes.clear();
+        if (skillKeys == null) {
             return;
         }
-        for (String part : huntBurstKeys.split(",")) {
+        int slot = 1;
+        for (String part : skillKeys.split(",")) {
             String trimmed = part.trim().toUpperCase(Locale.ROOT);
             if (trimmed.isEmpty()) {
                 continue;
             }
             if (!CloudPickProtocol.isValidKeyName(trimmed)) {
-                System.out.println("[ash] ignoring huntBurstKeys entry \"" + trimmed
+                System.out.println("[ash] ignoring skillKeys entry \"" + trimmed
                         + "\" - only A-Z, 1-9 and F1-F12 are supported");
                 continue;
             }
-            parsedHuntBurstKeys.add(trimmed);
+            if (slot > MAX_SKILL_SLOT) {
+                System.out.println("[ash] ignoring skillKeys entry \"" + trimmed
+                        + "\" - hskill:cast only has slots 1-" + MAX_SKILL_SLOT
+                        + " (position in skillKeys is the slot)");
+                continue;
+            }
+            parsedSkillKeys.add(trimmed);
+            parsedSkillCodes.put(CloudPickProtocol.glfwCodeFor(trimmed), slot);
+            slot++;
+        }
+    }
+
+    /**
+     * huntBurstKeys now names skill SLOTS, not key names. Anything else (notably the old
+     * R,G,C form) is dropped with a line in the log: guessing which slot "R" might mean is
+     * how a loop ends up firing a different skill every time the config is touched.
+     */
+    private void parseHuntBurstSlots() {
+        parsedHuntBurstSlots.clear();
+        if (huntBurstKeys == null) {
+            return;
+        }
+        for (String part : huntBurstKeys.split(",")) {
+            String trimmed = part.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            int slot;
+            try {
+                slot = Integer.parseInt(trimmed);
+            } catch (NumberFormatException e) {
+                System.out.println("[ash] ignoring huntBurstKeys entry \"" + trimmed
+                        + "\" - it is a skill slot 1-" + MAX_SKILL_SLOT
+                        + " now, not a key name; set skillKeys to bind physical keys");
+                continue;
+            }
+            if (slot < 1 || slot > MAX_SKILL_SLOT) {
+                System.out.println("[ash] ignoring huntBurstKeys entry \"" + trimmed
+                        + "\" - skill slots are 1-" + MAX_SKILL_SLOT + " only");
+                continue;
+            }
+            parsedHuntBurstSlots.add(slot);
         }
     }
 

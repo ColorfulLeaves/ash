@@ -12,6 +12,8 @@ import com.leaves.ash.client.nav.MovementController;
 import com.leaves.ash.client.player.AutoEatController;
 import com.leaves.ash.client.player.LookController;
 import com.leaves.ash.client.player.RespawnHandler;
+import com.leaves.ash.client.skill.SkillCastController;
+import com.leaves.ash.client.skill.SkillCastProtocol;
 import com.leaves.ash.client.util.Names;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -90,6 +92,7 @@ public final class ClientCommands {
             case "filters" -> filters();
             case "near" -> near(args);
             case "cp" -> cloudPick(args);
+            case "skill" -> skill(args);
             case "help" -> help();
             case "see" -> see(args);
             case "hunt" -> hunt(args);
@@ -423,7 +426,7 @@ public final class ClientCommands {
             reply(problem);
             return;
         }
-        reply("hunting: waiting for a spawn, then bursting " + String.join(",", config.huntBurstKeys()));
+        reply("hunting: waiting for a spawn, then casting skill slots " + config.huntBurstSlots());
     }
 
     /** Shows exactly what is attackable right now, straight from the loaded config. */
@@ -540,7 +543,7 @@ public final class ClientCommands {
 
     /**
      * #cp on its own prints the state, which is the fastest way to see why a key does
-     * nothing: module off, no keys configured, or the handshake never went out.
+     * nothing: module off or no keys configured.
      */
     private void cloudPick(String args) {
         Minecraft mc = Minecraft.getInstance();
@@ -556,10 +559,12 @@ public final class ClientCommands {
             case "status" -> {
                 List<String> keys = config.cloudPickKeys();
                 reply("cloudPick = " + config.cloudPick + " (master enabled = " + config.enabled + ")");
-                reply("handshake = " + (CloudPickController.INSTANCE.isHandshakeSent() ? "sent" : "not sent yet")
-                        + ", channel = " + CloudPickProtocol.CHANNEL);
+                reply("channel = " + CloudPickProtocol.CHANNEL);
                 reply("keys = " + keys.size() + (keys.isEmpty()
-                        ? "  <- set cloudPickKeys=I,J,K,L (A-Z, 1-9, F1-F12) in the config" : ""));
+                        ? "  <- set cloudPickKeys=J,O,I,P,F12,V (A-Z, 1-9, F1-F12) in the config" : ""));
+                reply("skillKeys = " + (config.skillKeys().isEmpty() ? "(none)" : String.join(",", config.skillKeys()))
+                        + ", channel = " + SkillCastProtocol.CHANNEL
+                        + ", hunt burst = " + config.huntBurstSlots());
             }
             case "on", "off" -> {
                 config.cloudPick = "on".equals(sub);
@@ -576,6 +581,14 @@ public final class ClientCommands {
                 for (int i = 0; i < keys.size(); i++) {
                     reply("  [" + i + "] " + keys.get(i));
                 }
+                List<String> skills = config.skillKeys();
+                reply("skill keys (hskill:cast, position = slot):");
+                if (skills.isEmpty()) {
+                    reply("  (none) - set skillKeys=Q,W,E,R,T,Y in " + AshConfig.PATH);
+                }
+                for (int i = 0; i < skills.size(); i++) {
+                    reply("  slot " + (i + 1) + " = " + skills.get(i));
+                }
             }
             case "send" -> {
                 if (parts.length < 2) {
@@ -591,13 +604,6 @@ public final class ClientCommands {
                     reply("sent press \"" + key + "\"  " + CloudPickProtocol.hex(CloudPickProtocol.keyPress(key)));
                 }
             }
-            case "handshake" -> {
-                if (mc.player == null) {
-                    reply("no player");
-                    return;
-                }
-                CloudPickController.INSTANCE.sendHandshake(mc);
-            }
             case "raw" -> {
                 if (parts.length < 2) {
                     reply("usage: #cp raw <hex>   e.g. #cp raw 400000000A014900000000");
@@ -610,13 +616,72 @@ public final class ClientCommands {
                     reply("bad hex: " + parts[1]);
                 }
             }
-            default -> reply("usage: #cp [on|off] | keys | send <key> | handshake | raw <hex>");
+            default -> reply("usage: #cp [on|off] | keys | send <key> | raw <hex>");
+        }
+    }
+
+    // ---- skill cast (hskill:cast) ----
+
+    /**
+     * #skill cast <slot> is the manual probe for the channel that actually casts skills.
+     * It echoes the three bytes so a mismatch can be spotted without a packet sniffer.
+     */
+    private void skill(String args) {
+        Minecraft mc = Minecraft.getInstance();
+        AshConfig config = AshClient.CONFIG;
+        if (mc == null || config == null) {
+            reply("no config");
+            return;
+        }
+        String[] parts = args.trim().isEmpty() ? new String[0] : args.trim().split("\\s+");
+        String sub = parts.length == 0 ? "status" : parts[0].toLowerCase();
+        switch (sub) {
+            case "status" -> {
+                reply("channel = " + SkillCastProtocol.CHANNEL + ", slots = 1-6");
+                reply("skillKeys = " + (config.skillKeys().isEmpty()
+                        ? "(none)" : String.join(",", config.skillKeys()))
+                        + "  (position in the list is the slot)");
+                reply("huntBurstKeys = " + config.huntBurstSlots());
+            }
+            case "keys" -> {
+                List<String> skills = config.skillKeys();
+                if (skills.isEmpty()) {
+                    reply("no skill keys: set skillKeys=Q,W,E,R,T,Y in " + AshConfig.PATH);
+                    return;
+                }
+                for (int i = 0; i < skills.size(); i++) {
+                    reply("  slot " + (i + 1) + " = " + skills.get(i));
+                }
+            }
+            case "cast" -> {
+                if (parts.length < 2) {
+                    reply("usage: #skill cast <slot 1-6>   e.g. #skill cast 1");
+                    return;
+                }
+                if (mc.player == null) {
+                    reply("no player");
+                    return;
+                }
+                int slot;
+                try {
+                    slot = Integer.parseInt(parts[1].trim());
+                } catch (NumberFormatException e) {
+                    reply("bad slot: " + parts[1]);
+                    return;
+                }
+                if (SkillCastController.INSTANCE.castSlot(mc, slot)) {
+                    reply("sent cast slot " + slot + "  "
+                            + SkillCastProtocol.hex(SkillCastProtocol.castFrame(slot)));
+                }
+            }
+            default -> reply("usage: #skill [cast <slot>|keys|status]");
         }
     }
 
     private void help() {
         reply("#reload  #goto x y z  #stop  #debug  #run <path>  #wait <ms>  #see <yaw> [pitch]  #where  #fish [on|off]  #eat [on|off|status]  #respawn  #filters  #near [r]  #scan clear");
-        reply("#cp  (cloud pick: on|off, keys, send <key>, handshake, raw <hex>)");
+        reply("#cp  (cloud pick: on|off, keys, send <key>, raw <hex>)");
+        reply("#skill  (hskill:cast: cast <slot 1-6>, keys, status)");
         reply("#hunt  (spawn camping loop: [x y z] to watch a spot, status, off)");
     }
 

@@ -24,8 +24,8 @@
 | --- | --- |
 | 频率 | 每 tick 最多一次决策、最多一个攻击包；攻击间隔在 `attackGapMinMs~MaxMs` 间随机，再叠加 `attackGapJitterMs`，**毫秒级随机、不与 tick 对齐** |
 | 武器冷却 | `waitForWeaponCooldown=true` 时等攻击条到 98% 才挥，避免"手速快但伤害低"的机器特征 |
-| 转向 | `rotateToTarget=true`（默认）时每 tick 限幅（`maxYawStepDeg`/`maxPitchStepDeg`）平滑转到目标上身，叠加缓慢漂移的手抖（±`aimJitterDeg`）；准星进入 `aimToleranceDeg` 容差才挥 |
-| **视角锁定：开还是关** | 见下方专节。默认 `true`（最保守）；设成 `false` 后本 mod **完全不动你的相机** |
+| 转向 | `rotateToTarget=true` 时每 tick 限幅（`maxYawStepDeg`/`maxPitchStepDeg`）平滑转到目标上身，叠加缓慢漂移的手抖（±`aimJitterDeg`）；准星进入 `aimToleranceDeg` 容差才挥。当前默认值已同步为 `false` |
+| **视角锁定：开还是关** | 见下方专节。当前默认 `false`（本 mod **完全不动你的相机**）；设成 `true` 是最保守的写法 |
 | **击退后冻结视角** | 仅 `rotateToTarget=true` 时有效。每次挥完视角**完全不动** `aimFreezeMinMs~MaxMs`（默认 150~300ms），让怪物自己飞出准星，之后再重新获取。不做这条视角就会跟着击退轨迹走，等于锁头 |
 | 包的先后顺序 | 转向写在 `Minecraft#tick` HEAD，被本 tick 的原版位置包带走；攻击包在**下一 tick** 才发，服务端永远先看到朝向再看到攻击 |
 | 距离 | 从**眼睛**到目标 hitbox 最近点计算，上限硬钳死在 3.0（原版生存交互上限） |
@@ -33,7 +33,7 @@
 | 目标 | 一 tick 只锁一个；丢失目标后等 `retargetDelayMs` 才重新锁；首次锁定后有 `reactionMin~MaxMs` 的人类反应延迟 |
 | 换目标 | 锁定 `targetLockMs` 之后，只有当另一个目标**明显更近**（近 0.75 格以上）才切换，避免来回抖 |
 | 过滤 | **只看名字白名单**；另外排除死亡/旁观/无敌/隐身/盔甲架/自己的坐骑/跨世界 |
-| 状态 | 打开任何界面、死亡、旁观、正在使用物品（吃东西/举盾）时完全不动作 |
+| 状态 | 死亡、旁观、正在使用物品（吃东西/举盾）时完全不动作；开界面由 `combatWhileScreenOpen` 决定（默认 true = 照打） |
 | brand | `BrandMixin` 把 `minecraft:brand` 恢复为 `vanilla`（Fabric Loader 默认改成 `fabric`） |
 
 ## 视角：转还是不转（`rotateToTarget`）
@@ -42,16 +42,16 @@
 
 | `rotateToTarget` | 行为 | 代价 |
 | --- | --- | --- |
-| `true`（默认） | 攻击前把准星转到目标身上，攻击包永远有一条已经上报的朝向数据能解释它 | **和 `#goto` / `autoApproach` 抢 yaw**：移动每 tick 把视角掰向路径点，战斗每 tick 掰向怪，同一 tick 里互相覆盖，走位和输出都很难受 |
-| `false` | **一次 `setYRot`/`setXRot` 都不写**。没人跟你抢视角，边走边打不再冲突 | 打不到不在视野方向上的东西。背后的怪够不着——这正是 `attackFovDeg` 要保证的边界 |
+| `true` | 攻击前把准星转到目标身上，攻击包永远有一条已经上报的朝向数据能解释它 | **和 `#goto` / `autoApproach` 抢 yaw**：移动每 tick 把视角掰向路径点，战斗每 tick 掰向怪，同一 tick 里互相覆盖，走位和输出都很难受 |
+| `false`（当前默认） | **一次 `setYRot`/`setXRot` 都不写**。没人跟你抢视角，边走边打不再冲突 | 打不到不在视野方向上的东西。背后的怪够不着——这正是 `attackFovDeg` 要保证的边界 |
 
 **为什么 `false` 也不会被原版/Paper 判死**：服务端校验 `ServerboundInteractPacket(ATTACK)` 只查**距离**（vanilla 的兜底是「离得太远」的异常处理），**不查命中射线**。所以头没转过去身位够得着的攻击，原版和 Paper 是放行的。
 
-**替代防护：`attackFovDeg`**（默认 `120`，表示完整锥形角，即前方 ±60°）。只有落在锥内的实体才能成为目标：
+**替代防护：`attackFovDeg`**（当前默认 `360`，表示完整锥形角；`120` 才是前方 ±60°）。只有落在锥内的实体才能成为目标：
 
 - 判据是**你当前真实的朝向**（vanilla 已经在位置包里上报的那条视线向量）到目标上身的夹角，跟转不转视角无关
 - 目标绕到你背后 → 夹角超界 → **丢弃目标不再挥**，而不是一拳打向背后
-- 设成 `360` = 取消限制，背后的怪也打。按下开关键（默认句号 `.`）时会先警告你一句
+- 当前默认就是 `360` = 取消限制，背后的怪也打；要恢复"只打身前"设成 `120`。按下开关键（默认句号 `.`）时会先警告你一句
 
 `rotateToTarget=false` 时，`#near` 会额外输出每个实体的偏角，标 `OUT` 的就是被锥形挡掉的：
 
@@ -106,6 +106,8 @@ ignoreViewConstraints=false
 | `#near [半径]` | **列出周围的活体实体、它们的真实名字、以及是否命中名单**（默认 8 格） |
 | `#scan clear` | 清空 `ash-entity-scan.txt` |
 | `#hunt [x y z]` | **定点刷怪循环**：站着等刷新 → 爆发秒杀 → 捡掉落 → 走回原位（详见下方专节） |
+| `#skill cast <1-6>` | 手动往 `hskill:cast` 发一次技能槽，回显三字节 hex；`#skill keys` / `#skill status` 看绑定 |
+| `#cp` | 云拾功能键：开关、键位、手动发包、raw hex（详见下方专节） |
 | `#help` | 列出命令 |
 
 脚本示例（`D:\script.txt`）：
@@ -155,7 +157,7 @@ IDLE ──抛竿──> CASTING ──浮漂实体出现──> WAITING ──�
 | 有没有线在水里 | 直接读 `Player#fishing`（public 字段）。客户端侧由 `FishingHook#setOwner → updateOwnerInfo` 赋值，可靠 |
 | **咬钩判定** | 读浮漂的同步数据 `FishingHook#DATA_BITING`。服务端 `catchingFish()` 写它，客户端 `onSyncedDataUpdated()` 把它镜像进私有 `biting` 字段——所以这是服务端权威信号，不是靠浮漂运动猜的。该字段是私有的，用 `mixin/FishingHookAccessor` 的 `@Accessor` 读（已确认 remap 成 `field_23234`） |
 | 反应延迟 | 咬钩后等 `fishReactionMinMs~MaxMs`（默认 180~450ms）再收杆 |
-| 走神 | `fishSlowReactionChance`（默认 8%）用 `fishSlowReactionMin~MaxMs`（900~2600ms）的**迟钝反应**替代。有这个长尾分布比"永远同一个反应时间"重要得多 |
+| 走神 | `fishSlowReactionChance`（默认 8%）用 `fishSlowReactionMin~MaxMs`（900~1600ms）的**迟钝反应**替代。有这个长尾分布比"永远同一个反应时间"重要得多 |
 | 重抛间隔 | `fishRecastMinMs~MaxMs`（默认 800~1800ms） |
 | 长歇 | `fishPauseEvery`（默认 25 条）之后停 `fishPauseMinMs~MaxMs`（4~10s）。连拉几百条不中断本身就是特征 |
 | 死等 | `fishGiveUpMs`（默认 120s）没咬钩也收竿重抛 |
@@ -308,7 +310,7 @@ if (!isMouseGrabbed() || !minecraft.isWindowActive()) {
 | --- | --- | --- |
 | `autoEat` | `true` | 总开关 |
 | `autoEatSlot` | `8` | 快捷栏槽位，**按屏幕上的 1-9 编号** |
-| `autoEatBelowFood` | `1` | 饱食度 ≤ 此值时开吃 |
+| `autoEatBelowFood` | `2` | 饱食度 ≤ 此值时开吃 |
 | `autoEatTimeoutMs` | `8000` | 单次进食硬超时（防止槽位里其实不是食物时卡死） |
 
 流程：饱食度触底 → 记住当前槽位 → 切到食物槽 → 按住右键吃到饱食度满 20 / 槽位吃空 / 超时 → 松开并**切回原槽位**。
@@ -323,6 +325,23 @@ if (!isMouseGrabbed() || !minecraft.isWindowActive()) {
 - **中途你自己切了槽位就算接管**，进食立刻结束并把槽位还给你。
 
 没有食物时只提示一次（`hotbar slot 8 is empty - starving`），然后 30 秒后再看一眼，不做任何补救——这是设计如此，不是漏掉的功能。
+
+## 两条插件消息通道：功能键与技能键
+
+服务端更新后，**技能键走 `cloudpick:main` 的 type=10 已经失效**——同一个包功能键还响应，技能不触发。实测另一个客户端 mod（heiyahud）用 `hskill:cast` 发包技能正常，ash 因此按用途拆成两条独立通道：
+
+| 用途 | 通道 | 帧 | 配置 | 门禁 |
+| --- | --- | --- | --- | --- |
+| 功能快捷键 | `cloudpick:main` | `0x40 + int32BE(type=10) + VarInt(len)+key + int32(0)` | `cloudPickKeys` | `cloudPick` 总闸 |
+| 技能 | `hskill:cast` | `varint(0) + byte(1) + byte(slot)`（slot 1-6，如 `00 01 03`） | `skillKeys` | 只有全局 `enabled`，**不受 `cloudPick` 总闸约束** |
+
+技能帧是 Forge SimpleChannel 风格：`00` = message id 0（SkillCastPacket），`01` = packet version 1，第三字节是槽号。三个字节，不多不少。
+
+**`skillKeys` 的写法**：逗号分隔的按键名，A-Z / 1-9 / F1-F12，逗号里的**位置就是技能槽号**。默认 `skillKeys=R,F,G,Z,X,C` 表示 R 放 1 号技能、F 放 2 号……第 7 个及以后会被拒绝并打日志（协议只有 1-6）。物理键按下时只入队，下一 tick 统一发包，和云拾按键同一套节奏。
+
+**验证顺序**：进服 → 按功能键确认云拾仍响应 → `#skill cast 1` 看聊天是否出现「释放技能: xxx」→ 再确认按 `skillKeys` 里的物理键也能放。三字节 hex 会由 `#skill cast` 直接回显，不用抓包。
+
+`#cp status` / `#cp keys` 会同时显示两套配置；`#hunt status` 显示的是爆发槽号，不再是键名。
 
 ## 定点刷怪循环：`#hunt`
 
@@ -340,7 +359,7 @@ if (!isMouseGrabbed() || !minecraft.isWindowActive()) {
 | 阶段 | 做什么 |
 | --- | --- |
 | `IDLE` | 引擎保持开启但无目标，每 tick 扫描；刷新一出，下一 tick 就被选中 |
-| `ENGAGE` | 按 `huntBurstKeys` 顺序逐个发单次 press，间隔随机 |
+| `ENGAGE` | 按 `huntBurstKeys` 的槽号顺序逐个往 `hskill:cast` 发单次 cast，间隔随机 |
 | `LOOT` | 在击杀点 `huntLootRadius` 半径内找掉落物，由近到远逐个走去捡 |
 | `RETURN` | A* 走回发令时的坐标，到位后视角复位 |
 | → `IDLE` | 循环继续 |
@@ -356,13 +375,14 @@ GUI 打开期间按阶段处理：
 | `IDLE` / `ENGAGE` | 跟随 `combatWhileScreenOpen`（默认 `true` ⇒ **照常索敌、发爆发、挥刀**） | 这两个阶段只依赖战斗引擎，引擎开不开界面打由你自己定，hunt 就跟着同一条规则，不另搞一套 |
 | `LOOT` / `RETURN` | **暂停** | 依赖寻路，而 `MovementController` 遇到界面一律松键，没有配置项 |
 
-暂停期间所有超时计时同步顺延，不会出现"打开背包整理一分钟 → 归位超时 → 判定走不回去"这种误杀。`CloudPickController.press()`（爆发键走的就是它）不看界面，所以开着背包也能正常发爆发。
+暂停期间所有超时计时同步顺延，不会出现"打开背包整理一分钟 → 归位超时 → 判定走不回去"这种误杀。`SkillCastController.castSlot()`（爆发走的就是它）不看界面，所以开着背包也能正常发爆发。
 
 注意命令本身就是在聊天框里敲的：`#hunt` 是在 `ClientPacketListener#sendChat` 里同步拦截的，执行那一刻聊天框还开着，所以启动**不看有没有 GUI**（早期版本那句"先关掉界面"直接让 `#hunt` 永远起不来，已删）。
 
 **注意事项**
 
-- 三个爆发键走的是 `CloudPickController`，和 `#cp send` 同一条路，因此**受 `cloudPick` 总闸和白名单约束**：模块没开或键名不合法就发不出去。`#hunt` 启动时会先检查，不满足直接拒绝并说明原因。
+- 三个爆发槽走的是 `hskill:cast`，和 `#skill cast` 同一条路，**不受 `cloudPick` 总闸约束，也不需要握手**。`huntBurstKeys=1,2,3` 是槽号，不是键名；旧版 `R,G,C` 这种写法会被识别为无效并打日志，不会静默发错。启动时会检查槽号列表非空，空就直接拒绝。
+- 物理技能键和爆发槽是两件事：`skillKeys` 决定「按哪个键放哪个技能」，`huntBurstKeys` 决定「循环里按什么顺序放」。两者可以完全不一致。
 - 拾取阶段走的是同一个 A*  walker，**它的 6 类中止条件照样生效**。某个掉落物走不到就跳过继续下一个，不会卡死；归位走不回去则终止整个循环。
 - **目标必须在攻击距离内才会被选中**（`inReach` / `maxReach`）。`hunt` 不会为追怪而移动——站位靠你自己摆。想让它自动贴近就开 `autoApproach`，但那会和瞄准抢镜头，建议 `rotateToTarget=false` 搭配使用。
 - **循环中途饿了会自己吃**：自动进食照常工作，吃的时候战斗停手（`CombatEngine.setSuppressed`），吃完接着打。

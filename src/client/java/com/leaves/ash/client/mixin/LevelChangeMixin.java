@@ -21,12 +21,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * path computed in the previous world are meaningless in the new one, and replaying them
  * would drive the player into blocks that may not even exist here.
  *
- * The CloudPick module has nothing left to do here and that is deliberate. Hanging the
- * handshake off this hook meant re-declaring ourselves on every dimension change and every
- * death - a respawn arrives as ClientboundRespawnPacket and rebuilds the level exactly the
- * way a real switch does, and nothing in this hook can tell the difference. Since the
- * declaration is sent on demand with #cp handshake, whatever the client thinks happened to
- * the world is no longer something the module has to guess at.
+ * The CloudPick module has nothing to do here: no state is tied to a world, so there is
+ * nothing to reset on a change or a death.
  */
 @Mixin(Minecraft.class)
 public class LevelChangeMixin {

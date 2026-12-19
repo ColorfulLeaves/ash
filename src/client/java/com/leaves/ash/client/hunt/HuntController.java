@@ -1,10 +1,10 @@
 package com.leaves.ash.client.hunt;
 
-import com.leaves.ash.client.cloudpick.CloudPickController;
 import com.leaves.ash.client.combat.CombatEngine;
 import com.leaves.ash.client.config.AshConfig;
 import com.leaves.ash.client.nav.MovementController;
 import com.leaves.ash.client.player.LookController;
+import com.leaves.ash.client.skill.SkillCastController;
 import com.leaves.ash.client.util.Names;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -32,8 +32,9 @@ import java.util.Set;
  * second driver alongside them:
  *   <li>waiting is the combat engine sitting armed with no target - it is already scanning
  *       every tick, so a spawn is noticed without a second scan</li>
- *   <li>the burst is {@link CloudPickController#press}, the same path #cp send uses, so the
- *       keys are validated and gated by the module switch exactly as before</li>
+ *   <li>the burst is {@link SkillCastController#castSlot}, which puts a three byte frame on
+ *       hskill:cast - the channel the server still accepts for skills; huntBurstKeys names
+ *       skill slots 1-6, not key names</li>
  *   <li>walking to drops and back is {@link MovementController}'s manual goal, which drives
  *       the vanilla keys and never sends a position packet</li>
  *   <li>facing the spawn point is {@link LookController}, so there is still one writer of
@@ -123,14 +124,14 @@ public final class HuntController {
      * line above it in the log says why.
      */
     public String status() {
-        List<String> keys = config == null ? Collections.<String>emptyList() : config.huntBurstKeys();
+        List<Integer> slots = config == null ? Collections.<Integer>emptyList() : config.huntBurstSlots();
         if (phase == Phase.OFF) {
-            return "off  (burst = " + String.join(",", keys) + ")";
+            return "off  (burst = " + slots + ")";
         }
         StringBuilder line = new StringBuilder(phase.name().toLowerCase(Locale.ROOT));
         line.append("  cycle ").append(cycles + 1);
         if (phase == Phase.ENGAGE) {
-            line.append("  burst ").append(burstIndex).append('/').append(keys.size());
+            line.append("  burst ").append(burstIndex).append('/').append(slots.size());
         } else if (phase == Phase.LOOT) {
             line.append("  drops left ").append(drops.size() + (currentDrop == null ? 0 : 1));
         }
@@ -160,14 +161,12 @@ public final class HuntController {
         // refusing to start with a screen up would make #hunt impossible to start at all.
         // An open inventory is not the player taking the controls back either: it pauses the
         // walk for as long as it is open and the loop carries on afterwards.
-        if (!config.cloudPick) {
-            return "cloudPick is off - #cp on (and #cp handshake) first";
-        }
+        // No cloudPick check here: the burst goes out on hskill:cast now, not cloudpick:main.
         if (!config.isTargetingConfigured()) {
             return "nameFilters is empty - nothing would be attacked";
         }
-        if (config.huntBurstKeys().isEmpty()) {
-            return "huntBurstKeys is empty - nothing would be cast";
+        if (config.huntBurstSlots().isEmpty()) {
+            return "huntBurstKeys has no slots 1-6 - nothing would be cast";
         }
 
         origin = player.position();
@@ -313,9 +312,9 @@ public final class HuntController {
 
     private void tickEngage(Minecraft mc, LocalPlayer player) {
         long now = System.currentTimeMillis();
-        List<String> keys = config.huntBurstKeys();
-        if (burstIndex < keys.size() && now >= nextBurstAt) {
-            CloudPickController.INSTANCE.press(mc, keys.get(burstIndex));
+        List<Integer> slots = config.huntBurstSlots();
+        if (burstIndex < slots.size() && now >= nextBurstAt) {
+            SkillCastController.INSTANCE.castSlot(mc, slots.get(burstIndex));
             burstIndex++;
             nextBurstAt = now + gap();
             return;

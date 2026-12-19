@@ -44,10 +44,6 @@ public final class CloudPickProtocol {
 
     /** GLFW PRESS: string key + list of currently held keys (the real client sends an empty list). */
     public static final int MSG_KEY_PRESS = 10;
-    /** Custom packet: string id + list of string arguments. The handshake uses this. */
-    public static final int MSG_CUSTOM_PACKET = 100;
-
-    public static final String HANDSHAKE_ID = "CloudPick_WithMod";
 
     /**
      * Every key name ash will agree to send: A-Z, 1-9, F1-F12, which is what the user asked
@@ -94,16 +90,6 @@ public final class CloudPickProtocol {
     }
 
     /**
-     * The one packet that makes the server treat us as a CloudPick client.
-     *
-     * Without it the server accepts the channel but never runs the key handlers. A sniffed
-     * real client sent exactly this on join and nothing else in the handshake position.
-     */
-    public static byte[] handshake() {
-        return customPacket(HANDSHAKE_ID, Collections.singletonList("true"));
-    }
-
-    /**
      * A key going down. This is the packet that makes the server run whatever that key is
      * bound to - the sniffed client produced press and repeat while walking and never a
      * release, so a press on its own is the whole story.
@@ -112,13 +98,6 @@ public final class CloudPickProtocol {
         return build(MSG_KEY_PRESS, out -> {
             writeString(out, key);
             writeStringList(out, Collections.emptyList());
-        });
-    }
-
-    public static byte[] customPacket(String id, List<String> data) {
-        return build(MSG_CUSTOM_PACKET, out -> {
-            writeString(out, id);
-            writeStringList(out, data);
         });
     }
 

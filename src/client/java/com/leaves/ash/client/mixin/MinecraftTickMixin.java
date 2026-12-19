@@ -9,6 +9,7 @@ import com.leaves.ash.client.nav.MovementController;
 import com.leaves.ash.client.player.AutoEatController;
 import com.leaves.ash.client.player.LookController;
 import com.leaves.ash.client.player.RespawnHandler;
+import com.leaves.ash.client.skill.SkillCastController;
 import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -42,6 +43,7 @@ public class MinecraftTickMixin {
         FishingController.INSTANCE.tick(mc);
         RespawnHandler.INSTANCE.tick(mc);
         CloudPickController.INSTANCE.tick(mc);
+        SkillCastController.INSTANCE.tick(mc);
         // after the combat engine, so a target that appeared or died this tick is already
         // reflected in what it reports; the loop never decides against a stale answer
         HuntController.INSTANCE.tick(mc);

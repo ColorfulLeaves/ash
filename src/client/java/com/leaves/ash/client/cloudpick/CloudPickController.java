@@ -17,18 +17,15 @@ import java.util.Locale;
 /**
  * Sends CloudPick plugin messages from the Fabric client.
  *
- * <p>This is the one place in ash that puts a hand built packet on the wire. Every other
- * subsystem drives the game through keys and calls, and that remains the rule everywhere
- * else: a plugin message is not a movement, an attack or an interaction, there is no
- * vanilla call that would produce it, so there is nothing to simulate instead.
+ * <p>This and {@link com.leaves.ash.client.skill.SkillCastController} are the only two places
+ * in ash that put a hand built packet on the wire. Every other subsystem drives the game
+ * through keys and calls, and that remains the rule everywhere else: a plugin message is not
+ * a movement, an attack or an interaction, there is no vanilla call that would produce it,
+ * so there is nothing to simulate instead.
  *
- * <p>Two things happen here, and only two:
- * <ul>
- *   <li>it declares us to the server, on demand only - see CloudPickController#sendHandshake</li>
- *   <li>it turns a key into a type=10 press, which is what makes the server run whatever
- *       that key is bound to - either a physical key named in cloudPickKeys going down, or
- *       one named by hand with #cp send</li>
- * </ul>
+ * <p>What happens here: it turns a key into a type=10 press, which is what makes the server
+ * run whatever that key is bound to - either a physical key named in cloudPickKeys going
+ * down, or one named by hand with #cp send.
  *
  * <p>Every press is one type=10 frame and nothing else - no repeat, no release, no hold
  * duration. That is exactly what the captured real client produced: it walked on W/A/S/D
@@ -61,9 +58,6 @@ public final class CloudPickController {
 
     private AshConfig config;
 
-    /** whether a declaration has gone out since the last reset; purely informational */
-    private boolean handshakeSent;
-
     private CloudPickController() {
     }
 
@@ -71,23 +65,9 @@ public final class CloudPickController {
         this.config = config;
     }
 
-    /**
-     * Clears what little state there is, called on #reload.
-     *
-     * <p>Nothing is scheduled. The declaration is sent when you ask for it with #cp
-     * handshake and never otherwise, because none of the events a client can observe say
-     * reliably which server it is talking to: behind a proxy the connection survives the
-     * switch, and a dimension change or a death rebuilds the level exactly the way a real
-     * switch does. Watching any of them meant guessing, and guessing wrong either wasted a
-     * packet every respawn or silently skipped the one declaration that mattered.
-     */
+    /** Clears the pending queue, called on #reload. */
     public void hardReset() {
-        handshakeSent = false;
         pending.clear();
-    }
-
-    public boolean isHandshakeSent() {
-        return handshakeSent;
     }
 
     public void tick(Minecraft mc) {
@@ -100,18 +80,6 @@ public final class CloudPickController {
         while (!pending.isEmpty()) {
             press(mc, pending.poll());
         }
-    }
-
-    /**
-     * Declares us to whatever server we are on right now. Without it the server accepts the
-     * key packets and acts on none of them.
-     */
-    public void sendHandshake(Minecraft mc) {
-        if (!send(mc, CloudPickProtocol.handshake())) {
-            return;
-        }
-        handshakeSent = true;
-        note(mc, "cloudpick handshake sent");
     }
 
     /**

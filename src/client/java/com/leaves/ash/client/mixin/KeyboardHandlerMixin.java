@@ -5,6 +5,7 @@ import com.leaves.ash.client.cloudpick.CloudPickController;
 import com.leaves.ash.client.combat.CombatEngine;
 import com.leaves.ash.client.config.AshConfig;
 import com.leaves.ash.client.hunt.HuntController;
+import com.leaves.ash.client.skill.SkillCastController;
 import net.minecraft.client.KeyboardHandler;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.glfw.GLFW;
@@ -18,11 +19,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * goes down - polling inside the tick would drop short taps, since a tick is 50ms and a
  * quick tap can be shorter than that.
  *
- * Three independent things hang off it: the combat toggle key, forwarding presses of the keys
- * named in cloudPickKeys to the CloudPick channel, and letting #hunt notice a real movement
- * key so the loop can hand the controls back.
+ * Four independent things hang off it: the combat toggle key, forwarding presses of the keys
+ * named in cloudPickKeys to the CloudPick channel, forwarding presses of the keys named in
+ * skillKeys to hskill:cast, and letting #hunt notice a real movement key so the loop can hand
+ * the controls back.
  *
- * <p>All three are skipped while a screen is open. This callback is raw GLFW and does not know
+ * <p>All four are skipped while a screen is open. This callback is raw GLFW and does not know
  * the difference between playing and typing, so without the check a hunt ends while its own
  * status is being typed and the toggle answers a period in any command.
  */
@@ -49,6 +51,8 @@ public class KeyboardHandlerMixin {
         // forward physical presses of the configured CloudPick keys; everything inside it is
         // filtered (module off, key not in the list) and it only queues
         CloudPickController.INSTANCE.onPhysicalKeyPressed(mc, key);
+        // the same physical key can also be a skill binding; the two lists are independent
+        SkillCastController.INSTANCE.onPhysicalKeyPressed(mc, key);
         // a real movement key is the player taking the controls back, so the loop stops
         // before it can fight them for the keyboard
         HuntController.INSTANCE.onPhysicalKeyPressed(mc, key);

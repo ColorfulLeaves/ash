@@ -11,6 +11,7 @@ import com.leaves.ash.client.nav.MovementController;
 import com.leaves.ash.client.player.AutoEatController;
 import com.leaves.ash.client.player.LookController;
 import com.leaves.ash.client.player.RespawnHandler;
+import com.leaves.ash.client.skill.SkillCastController;
 import net.fabricmc.api.ClientModInitializer;
 
 import java.nio.file.Files;
@@ -33,6 +34,7 @@ public class AshClient implements ClientModInitializer {
         LookController.INSTANCE.setConfig(CONFIG);
         AutoEatController.INSTANCE.setConfig(CONFIG);
         CloudPickController.INSTANCE.setConfig(CONFIG);
+        SkillCastController.INSTANCE.setConfig(CONFIG);
         HuntController.INSTANCE.setConfig(CONFIG);
         Ash.LOGGER.info("ash client ready (attack key = {}, toggle = {}, approach = {})",
                 CONFIG.keyCode, CONFIG.toggleMode, CONFIG.autoApproach);
@@ -60,6 +62,7 @@ public class AshClient implements ClientModInitializer {
         FishingController.INSTANCE.hardReset();
         RespawnHandler.INSTANCE.hardReset();
         CloudPickController.INSTANCE.hardReset();
+        SkillCastController.INSTANCE.hardReset();
         AutoEatController.INSTANCE.hardReset();
         LookController.INSTANCE.cancel();
         HuntController.INSTANCE.hardReset();
