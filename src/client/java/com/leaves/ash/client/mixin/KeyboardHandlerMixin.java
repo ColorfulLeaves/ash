@@ -52,6 +52,7 @@ public class KeyboardHandlerMixin {
         // filtered (module off, key not in the list) and it only queues
         CloudPickController.INSTANCE.onPhysicalKeyPressed(mc, key);
         // the same physical key can also be a skill binding; the two lists are independent
+        // (no-op when HeiyaHUD is loaded: it owns the physical skill keys there)
         SkillCastController.INSTANCE.onPhysicalKeyPressed(mc, key);
         // a real movement key is the player taking the controls back, so the loop stops
         // before it can fight them for the keyboard

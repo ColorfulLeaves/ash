@@ -12,6 +12,7 @@ import com.leaves.ash.client.nav.MovementController;
 import com.leaves.ash.client.player.AutoEatController;
 import com.leaves.ash.client.player.LookController;
 import com.leaves.ash.client.player.RespawnHandler;
+import com.leaves.ash.client.skill.HeyahudBridge;
 import com.leaves.ash.client.skill.SkillCastController;
 import com.leaves.ash.client.skill.SkillCastProtocol;
 import com.leaves.ash.client.util.Names;
@@ -642,6 +643,9 @@ public final class ClientCommands {
                         ? "(none)" : String.join(",", config.skillKeys()))
                         + "  (position in the list is the slot)");
                 reply("huntBurstKeys = " + config.huntBurstSlots());
+                if (HeyahudBridge.isLoaded()) {
+                    reply("HeiyaHUD loaded: physical keys are handled by its key bindings, not by skillKeys");
+                }
             }
             case "keys" -> {
                 List<String> skills = config.skillKeys();

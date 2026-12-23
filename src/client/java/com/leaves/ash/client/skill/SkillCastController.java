@@ -92,6 +92,12 @@ public final class SkillCastController {
      * entry point cannot be misused from elsewhere.
      */
     public void onPhysicalKeyPressed(Minecraft mc, int glfwCode) {
+        // When HeiyaHUD is loaded it owns the physical skill keys (six key bindings in the
+        // vanilla controls screen, default R/F/G/Z/X/C) and sends hskill:cast from there.
+        // Forwarding the same press here too would cast every skill twice.
+        if (HeyahudBridge.isLoaded()) {
+            return;
+        }
         if (config == null || !config.enabled) {
             return;
         }
